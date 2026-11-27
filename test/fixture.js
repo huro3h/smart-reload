@@ -1,9 +1,7 @@
-// テスト用の小さなサーバ。/set-marker?v=... で返す HTML の中身を変えられる。
 const http = require('http');
 
 let marker = 'v1';
 
-// 8kHz モノラル 1 秒の無音 WAV。再生中の判定を試すためだけのもの。
 function silentWav() {
   const rate = 8000, seconds = 1, dataLen = rate * seconds;
   const buf = Buffer.alloc(44 + dataLen);

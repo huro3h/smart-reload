@@ -1,11 +1,5 @@
 'use strict';
 
-/**
- * 設定画面。既定の設定と、URL パターンごとのルールを編集する。
- * 保存は即時。ルールを保存すると、開いているタブの content script が
- * chrome.storage.onChanged で気づいて自動 ON / OFF を付け直す。
- */
-
 const el = (id) => document.getElementById(id);
 
 let rules = [];
@@ -31,14 +25,6 @@ function setPath(obj, path, value) {
   target[last] = value;
 }
 
-// ---------------------------------------------------------------------------
-// 設定フォーム(既定の設定とルールで共用)
-// ---------------------------------------------------------------------------
-
-/**
- * テンプレートから設定フォームを1つ作り、host に差し込む。
- * 値が変わるたびに onChange(profile) を呼ぶ。
- */
 function mountProfileForm(host, profile, onChange) {
   const node = el('profileTemplate').content.firstElementChild.cloneNode(true);
   const inputs = Array.from(node.querySelectorAll('[data-path]'));
@@ -74,10 +60,6 @@ function mountProfileForm(host, profile, onChange) {
   host.replaceChildren(node);
 }
 
-// ---------------------------------------------------------------------------
-// ルール一覧
-// ---------------------------------------------------------------------------
-
 function renderRules() {
   const host = el('rules');
   host.replaceChildren();
@@ -89,7 +71,6 @@ function renderRules() {
     const note = node.querySelector('[data-role="note"]');
     const enabled = node.querySelector('[data-role="enabled"]');
 
-    // 並べ替え後に DOM の並びから配列を組み直すので、行に id を持たせておく
     node.dataset.id = rule.id;
     pattern.value = rule.pattern;
     note.value = rule.note;
@@ -125,25 +106,15 @@ async function save() {
   toast('保存しました');
 }
 
-/**
- * ドラッグ後の DOM の並びを rules に反映して保存する。
- *
- * ここで renderRules() は呼ばない。DOM は既に正しい順に並んでいるし、
- * 描画し直すと開いていた <details> が閉じてしまう。
- */
 async function persistOrder() {
   const order = [...el('rules').querySelectorAll('.rule')].map((node) => node.dataset.id);
   const byId = new Map(rules.map((rule) => [rule.id, rule]));
   const reordered = order.map((id) => byId.get(id)).filter(Boolean);
-  if (reordered.length !== rules.length) return;   // 取りこぼしたら触らない
+  if (reordered.length !== rules.length) return;
   rules = reordered;
   await save();
 }
 
-/**
- * カーソルの位置に落としたとき、ドラッグしている行が手前に入る行。null なら末尾。
- * ドラッグしている行も候補に含める — 元の位置に戻したとき、線がその行の上下どちらかの端に出るように。
- */
 function rowAfter(container, y) {
   const rows = [...container.querySelectorAll('.rule')];
   let closest = { offset: Number.NEGATIVE_INFINITY, element: null };
@@ -155,10 +126,6 @@ function rowAfter(container, y) {
   return closest.element;
 }
 
-/**
- * 落としたときに入る位置を示す線を after の手前(null なら末尾)に引く。
- * カードの間には余白があるので、線はその余白の真ん中に置く。
- */
 function showDropLine(container, line, after) {
   const rows = [...container.querySelectorAll('.rule')];
   if (rows.length === 0) return;
@@ -174,12 +141,8 @@ function showDropLine(container, line, after) {
   if (!line.isConnected) container.appendChild(line);
 }
 
-/**
- * ドラッグ中にカーソルを画面の上端・下端へ寄せたときの自動スクロールの速さ(px / フレーム)。
- * ブラウザ任せだと端のごく狭い範囲でしか動かず遅いので、広めの帯を取り、端へ寄せるほど速くする。
- */
-const AUTO_SCROLL_ZONE = 64;       // 端からこの距離に入ったらスクロールし始める
-const AUTO_SCROLL_MAX_SPEED = 18;  // いちばん端に寄せたときの速さ
+const AUTO_SCROLL_ZONE = 64;
+const AUTO_SCROLL_MAX_SPEED = 18;
 
 function autoScrollSpeed(y) {
   const bottom = window.innerHeight;
@@ -192,16 +155,10 @@ function autoScrollSpeed(y) {
   return 0;
 }
 
-/**
- * 並べ替えのドラッグ&ドロップを配線する。
- * リスナーは行ではなくリスト側に置く — renderRules() が行を作り直しても生き残るため。
- * ドラッグ中は行を動かさず、入る位置を線で示すだけにして、落としたときに初めて並びを変える。
- */
 function enableDragReorder(listEl) {
   let dragging = null;
-  let dropBefore = null;   // 線の位置 = この行の手前に入る。null なら末尾
+  let dropBefore = null;
   let dropped = false;
-  // 自動スクロール用。カーソルの位置はリストの外(見出しの上など)にいるときも拾う
   let pointerY = null;
   let lastDragoverAt = 0;
   let scrollFrame = 0;
@@ -212,13 +169,11 @@ function enableDragReorder(listEl) {
   function autoScrollStep() {
     scrollFrame = 0;
     if (!dragging) return;
-    // dragover は止まっていても数十 ms おきに来る。来なくなった = ウィンドウの外に出たので止める
     if (pointerY != null && performance.now() - lastDragoverAt < 200) {
       const speed = autoScrollSpeed(pointerY);
       const scroller = document.scrollingElement;
       const before = scroller.scrollTop;
       if (speed !== 0) scroller.scrollTop += speed;
-      // 行がカーソルの下を流れていくので、線も追いかけて引き直す
       if (scroller.scrollTop !== before && line.isConnected) {
         dropBefore = rowAfter(listEl, pointerY);
         showDropLine(listEl, line, dropBefore);
@@ -255,8 +210,6 @@ function enableDragReorder(listEl) {
     showDropLine(listEl, line, dropBefore);
   });
 
-  // リストの外へ出たら線を消す(そこで離しても並びは変わらないので)。
-  // 子要素をまたぐたびにも dragleave が来るので、行き先がリストの中なら無視する
   listEl.addEventListener('dragleave', (event) => {
     if (!dragging || listEl.contains(event.relatedTarget)) return;
     line.remove();
@@ -268,7 +221,6 @@ function enableDragReorder(listEl) {
     dropped = true;
   });
 
-  // リストの外で離した・Esc で取り消したときは drop が来ないので、並びを変えない
   listEl.addEventListener('dragend', () => {
     if (!dragging) return;
     cancelAnimationFrame(scrollFrame);
@@ -284,10 +236,6 @@ function enableDragReorder(listEl) {
   });
 }
 
-/**
- * 添字ではなく id で消す。ドラッグで並べ替えたあとは再描画しないので、
- * 描画時に閉じ込めた添字は当てにならない。
- */
 async function remove(id) {
   const index = rules.findIndex((rule) => rule.id === id);
   if (index < 0) return;
@@ -304,10 +252,6 @@ async function addRule() {
   const last = inputs[inputs.length - 1];
   if (last) last.focus();
 }
-
-// ---------------------------------------------------------------------------
-// 起動
-// ---------------------------------------------------------------------------
 
 async function init() {
   defaults = await SR.getDefaults();

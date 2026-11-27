@@ -1,16 +1,7 @@
 'use strict';
 
-/**
- * service worker はタイマーを持たない。役割は3つだけ。
- *   - content script から届いた状態でアイコン・バッジ・タイトルを塗り替える
- *   - 変化を検知したときの通知を出す
- *   - ショートカットキーと、インストール直後の既存タブへの注入
- *
- * タイマーを持たないので、ここが寝ていてもリロードは止まらない。
- */
 importScripts('shared.js');
 
-/** setIcon の相対パスの解決先が紛らわしいので getURL で絶対 URL にしておく */
 function iconSet(prefix) {
   const set = {};
   for (const size of [16, 32, 48, 128]) {
@@ -24,10 +15,6 @@ const ICON_OFF = iconSet('icon-off');
 
 const BADGE_BACKGROUND = SR.BADGE_COLOR;
 
-// ---------------------------------------------------------------------------
-// アイコンとバッジ
-// ---------------------------------------------------------------------------
-
 async function paintTab(tabId, on, badge, color, title) {
   try {
     await chrome.action.setIcon({ tabId, path: on ? ICON_ON : ICON_OFF });
@@ -37,15 +24,9 @@ async function paintTab(tabId, on, badge, color, title) {
     }
     await chrome.action.setTitle({ tabId, title: title || 'Smart Reload' });
   } catch (err) {
-    // タブが閉じられた直後などは無視してよい
   }
 }
 
-// ---------------------------------------------------------------------------
-// 通知
-// ---------------------------------------------------------------------------
-
-/** notificationId に tabId を埋めておき、クリックでそのタブへ飛ばす */
 function notifyChange(tab, pageTitle) {
   if (!tab) return;
   const id = `smart-reload:change:${tab.windowId}:${tab.id}`;
@@ -68,10 +49,6 @@ chrome.notifications.onClicked.addListener((notificationId) => {
   chrome.notifications.clear(notificationId);
 });
 
-// ---------------------------------------------------------------------------
-// content script からのメッセージ
-// ---------------------------------------------------------------------------
-
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (!message || typeof message.type !== 'string') return undefined;
   const tab = sender.tab;
@@ -85,10 +62,6 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   return undefined;
 });
 
-// ---------------------------------------------------------------------------
-// ショートカットキー
-// ---------------------------------------------------------------------------
-
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'toggle-reload') return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -97,18 +70,9 @@ chrome.commands.onCommand.addListener(async (command) => {
   try {
     await chrome.tabs.sendMessage(tab.id, { type: 'toggle', profile });
   } catch (err) {
-    // content script がまだ入っていないタブ。何もしない。
   }
 });
 
-// ---------------------------------------------------------------------------
-// インストール・更新直後の既存タブ
-// ---------------------------------------------------------------------------
-
-/**
- * manifest で宣言した content script は、インストール時点で既に開いているタブには
- * 入らない。全部リロードしてもらう代わりにここで流し込む。
- */
 async function injectIntoOpenTabs() {
   const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
   for (const tab of tabs) {
@@ -119,7 +83,6 @@ async function injectIntoOpenTabs() {
         files: ['src/shared.js', 'src/content.js'],
       });
     } catch (err) {
-      // 権限が無い・読み込み中などは諦める
     }
   }
 }

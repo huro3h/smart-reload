@@ -49,7 +49,6 @@ body {
   align-items: baseline;
 }
 
-/* 適用中のルール名。長いパターンが入るので折り返さず省略する */
 .heading {
   flex: 1 1 auto;
   min-width: 0;
@@ -60,7 +59,6 @@ body {
   white-space: nowrap;
 }
 
-/* ルールが当たっていないときはホスト名を控えめに出す */
 .heading.plain {
   font-weight: 500;
   color: var(--muted);
@@ -71,8 +69,6 @@ body {
   font-size: 14px;
   font-weight: 600;
 }
-
-/* 状態表示 --------------------------------------------------------------- */
 
 .state {
   margin: 12px 0 0;
@@ -104,8 +100,6 @@ body {
   margin-top: 3px;
   color: var(--muted);
 }
-
-/* 間隔と主ボタン --------------------------------------------------------- */
 
 .interval {
   margin-top: 12px;
@@ -163,8 +157,6 @@ input:focus-visible {
   opacity: 0.5;
   cursor: default;
 }
-
-/* 折りたたみ ------------------------------------------------------------- */
 
 details {
   margin-top: 10px;
@@ -231,8 +223,6 @@ details[open] summary::after {
   margin-left: 2px;
 }
 
-/* トグルスイッチ --------------------------------------------------------- */
-
 .switch {
   position: relative;
   display: inline-block;
@@ -297,8 +287,6 @@ details[open] summary::after {
   transform: translateX(12px);
 }
 
-/* フッター --------------------------------------------------------------- */
-
 .footer {
   display: flex;
   gap: 8px;
@@ -322,8 +310,6 @@ details[open] summary::after {
 .link:hover {
   border-color: var(--accent);
 }
-
-/* ルール保存パネル ------------------------------------------------------- */
 
 .save-panel {
   margin-top: 10px;

@@ -21,7 +21,6 @@ async function loads(page) {
   return null;
 }
 
-/** loads が base から増えるまで最大 ms 待つ。増えなければ null */
 async function waitForReload(page, base, ms) {
   const until = Date.now() + ms;
   while (Date.now() < until) {
@@ -35,18 +34,15 @@ async function waitForReload(page, base, ms) {
 (async () => {
   server.listen(8765);
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-reload-e2e-'));
-  // ブラウザは裏で起動し、作業中のアプリから前面を奪わない (background-browser.js を参照)。
   const browser = await launchBackground(chromium, {
     extension: EXT,
     userDataDir,
     args: ['--autoplay-policy=no-user-gesture-required'],
   });
-  // ページも裏の窓に1枚ずつ開く。内寸は Playwright の既定ビューポートと同じ 1280×720。
   const openPage = () => browser.openPage('about:blank', { width: 1280, height: 720 });
 
   const sw = await browser.serviceWorker();
 
-  // service worker 経由で content script を操作する
   const send = (message) => sw.evaluate(async (msg) => {
     const tabs = await chrome.tabs.query({ url: 'http://localhost:8765/*' });
     if (!tabs.length) return { error: 'no tab' };
@@ -55,7 +51,6 @@ async function waitForReload(page, base, ms) {
 
   const setStorage = (obj) => sw.evaluate((o) => chrome.storage.local.set(o), obj);
 
-  /** ツールバーに実際に出ている値を service worker 側から読む */
   const badgeOf = () => sw.evaluate(async () => {
     const tabs = await chrome.tabs.query({ url: 'http://localhost:8765/*' });
     const tabId = tabs[0].id;
@@ -80,21 +75,15 @@ async function waitForReload(page, base, ms) {
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await sleep(500);
 
-  // --- 1. content script が入っていて OFF から始まる -------------------------
   let status = await send({ type: 'getStatus' });
   check('content script が応答する', !!status && status.supported === true, JSON.stringify(status && status.on));
   check('初期状態は OFF', status && status.on === false);
 
-  // --- 2. 手動 ON で 3 秒ごとにリロードされる --------------------------------
   let base = await loads(page);
   await send({ type: 'start', profile: profile() });
   let next = await waitForReload(page, base, 8000);
   check('手動 ON でリロードされる', next !== null, `loads ${base} -> ${next}`);
 
-  // --- 2b. バッジ表示 --------------------------------------------------------
-  // 間隔 3 秒だと常にカウントダウン圏内なので、長めの間隔で `•` を確かめる
-  // content script は state を投げっぱなしで応答を返すので、
-  // service worker が塗り替えるのを少し待ってから読む
   const paintDelay = 400;
 
   await send({ type: 'stop' });
@@ -109,7 +98,6 @@ async function waitForReload(page, base, ms) {
   check('ON のあいだバッジが出ている', badge.text === ' ', JSON.stringify(badge.text));
   check('ON ならタイトルに間隔が出る', /ON/.test(badge.title), badge.title);
 
-  // 動作中は1秒ごとに背景色が変わる
   const seen = new Set();
   for (let i = 0; i < 5; i++) {
     seen.add((await badgeOf()).color);
@@ -120,12 +108,6 @@ async function waitForReload(page, base, ms) {
     [...seen].sort().join(' / ') === '138,180,248,255 / 26,115,232,255',
     [...seen].sort().join(' / '));
 
-  // 見ていないタブでは明滅を止める(バッジは元々見えないし、毎秒メッセージを
-  // 送り続けると service worker が寝られなくなるため)。
-  //
-  // Playwright は裏のタブも visible のままにするので、タブを切り替えても
-  // 再現できない。content script と同じ ISOLATED world にコードを流し込んで
-  // document.visibilityState を差し替え、実際のコードパスを通す。
   const setHidden = (hidden) => sw.evaluate(async (h) => {
     const tabs = await chrome.tabs.query({ url: 'http://localhost:8765/*' });
     await chrome.scripting.executeScript({
@@ -156,14 +138,12 @@ async function waitForReload(page, base, ms) {
   await setHidden(false);
   await sleep(600);
 
-  // 残り 30 秒を切るとカウントダウンの数字になる(見送り中の表示は 4 で確かめる)
   await send({ type: 'stop' });
   await send({ type: 'start', profile: profile({ interval: 8 }) });
   await sleep(600);
   badge = await badgeOf();
   check('残り 30 秒以内はバッジが秒数になる', /^[0-9]+$/.test(badge.text), JSON.stringify(badge.text));
 
-  // カウントダウンに入ったら数字を読ませたいので明滅を止める
   const countdownColors = new Set();
   for (let i = 0; i < 4; i++) {
     countdownColors.add((await badgeOf()).color);
@@ -179,12 +159,9 @@ async function waitForReload(page, base, ms) {
   badge = await badgeOf();
   check('OFF でバッジが消える', badge.text === '', JSON.stringify(badge.text));
 
-  // 以降のテストは 3 秒間隔で動いている前提なので戻しておく
   await send({ type: 'start', profile: profile() });
   await sleep(200);
 
-  // --- 3. スクロール位置とフォームが復元される ------------------------------
-  // ブラウザ自身のスクロール復元を切る。これで 1500 に戻るなら拡張の復元が効いている。
   await page.waitForLoadState('load');
   await sleep(600);
   await page.evaluate(() => {
@@ -200,7 +177,7 @@ async function waitForReload(page, base, ms) {
   check('リロード前にスクロールできている', beforeY === 1500, `scrollY=${beforeY}`);
   base = await loads(page);
   next = await waitForReload(page, base, 8000);
-  await sleep(1800); // スクロール復元のリトライを待つ
+  await sleep(1800);
   const restored = await page.evaluate(() => ({
     scrollY: Math.round(window.scrollY),
     txt: document.getElementById('txt').value,
@@ -215,7 +192,6 @@ async function waitForReload(page, base, ms) {
   check('チェックボックスが戻る', restored.chk === true);
   check('パスワードは復元しない', restored.pw === '', JSON.stringify(restored.pw));
 
-  // --- 4. 入力中はスキップする ----------------------------------------------
   await send({ type: 'stop' });
   await send({ type: 'start', profile: profile({ skip: { typing: true } }) });
   await page.evaluate(() => {
@@ -232,7 +208,6 @@ async function waitForReload(page, base, ms) {
   check('見送り中もバッジは出たまま', badge.text === ' ', JSON.stringify(badge.text));
   check('見送り中はタイトルに理由が出る', /入力中/.test(badge.title), badge.title);
 
-  // 見送り中は明滅させずグレーで止める
   const skipColors = new Set();
   for (let i = 0; i < 3; i++) {
     skipColors.add((await badgeOf()).color);
@@ -241,11 +216,8 @@ async function waitForReload(page, base, ms) {
   check('見送り中は色が変わらない', skipColors.size === 1, [...skipColors].join(' / '));
   check('見送り中はグレーになる', [...skipColors][0] === '154,160,166,255', [...skipColors][0]);
 
-  // --- 5. 再生中はスキップする ----------------------------------------------
   await send({ type: 'stop' });
   await page.evaluate(() => { document.getElementById('txt').blur(); document.getElementById('txt').value = ''; });
-  // 本当に再生する audio を置く。MAIN world で paused などを差し替えても
-  // ISOLATED world の content script からは見えないので、実物で試す。
   const playing = await page.evaluate(async () => {
     const a = document.createElement('audio');
     a.src = '/tone.wav';
@@ -264,7 +236,6 @@ async function waitForReload(page, base, ms) {
   check('再生中はリロードを見送る', next === null && status && status.skipReason === 'media',
     `reload=${next} reason=${status && status.skipReason}`);
 
-  // --- 6. 変化検知 ----------------------------------------------------------
   await send({ type: 'stop' });
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await sleep(400);
@@ -281,7 +252,6 @@ async function waitForReload(page, base, ms) {
   const marker = next === null ? null : await page.evaluate(() => document.getElementById('marker').textContent);
   check('変化したらリロードする', next !== null && marker === 'v2', `loads=${next} marker=${marker}`);
 
-  // --- 7. URL パターンのルールで自動 ON -------------------------------------
   await send({ type: 'stop' });
   await setStorage({
     rules: [{ id: 'test', pattern: 'http://localhost:8765/*', enabled: true, note: '', profile: profile({ interval: 3 }) }],
@@ -297,15 +267,11 @@ async function waitForReload(page, base, ms) {
   check('ルールに当たると自動で ON になる', !!status2 && status2.on === true && status2.source === 'rule',
     JSON.stringify(status2 && { on: status2.on, source: status2.source }));
 
-  // --- 8. リロードを跨いでセッションが続く ----------------------------------
   const b2 = await loads(page2);
   const n2 = await waitForReload(page2, b2, 8000);
   const n3 = await waitForReload(page2, n2 || b2, 8000);
   check('リロード後も自動リロードが続く', n2 !== null && n3 !== null, `loads ${b2} -> ${n2} -> ${n3}`);
 
-  // --- 9. 同じタブの中で別ページへ移ったら止める ----------------------------
-  // YouTube の待機ページ → 配信中のページのように、文書を作り直さずに URL だけ
-  // 差し替える動き。移った先でリロードを1回打ってしまわないかを見る。
   await send({ type: 'stop' });
   await setStorage({ rules: [] });
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
@@ -321,7 +287,6 @@ async function waitForReload(page, base, ms) {
   check('移ったら手動セッションが止まる', !!status && status.on === false,
     JSON.stringify(status && status.on));
 
-  // ページ内リンク(ハッシュだけの変化)は「移った」に数えない
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await sleep(500);
   await send({ type: 'start', profile: profile({ interval: 3 }) });
@@ -331,7 +296,6 @@ async function waitForReload(page, base, ms) {
   next = await waitForReload(page, base, 8000);
   check('ハッシュだけの変化では止まらない', next !== null, `loads ${base} -> ${next}`);
 
-  // ルール由来のセッションは、移った先の URL で引き直す
   await send({ type: 'stop' });
   await setStorage({
     rules: [{ id: 'wait', pattern: `${BASE}waiting`, enabled: true, note: '', profile: profile({ interval: 3 }) }],

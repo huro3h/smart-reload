@@ -1,6 +1,3 @@
-// ポップアップの「ルールとして保存」の挙動。
-// 本物のツールバーのポップアップは Playwright から開けないので、popup.html を
-// 普通のタブで開き、chrome.tabs だけスタブして「そのURLのタブで開いた」ことにする。
 const { chromium } = require('playwright');
 const { launchBackground } = require('./background-browser.js');
 const os = require('os'), path = require('path'), fs = require('fs');
@@ -16,9 +13,7 @@ const check = (name, ok, detail) => {
 
 (async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sr-popup-'));
-  // ブラウザは裏で起動し、作業中のアプリから前面を奪わない (background-browser.js を参照)。
   const browser = await launchBackground(chromium, { extension: EXT, userDataDir });
-  // ページも裏の窓に1枚ずつ開く。内寸は Playwright の既定ビューポートと同じ 1280×720。
   const openPage = () => browser.openPage('about:blank', { width: 1280, height: 720 });
   const sw = await browser.serviceWorker();
   const id = new URL(sw.url()).host;
@@ -31,7 +26,6 @@ const check = (name, ok, detail) => {
   const setRules = (rules) => sw.evaluate((r) => chrome.storage.local.set({ rules: r }), rules);
   const patternsOf = (rules) => rules.map((r) => r.pattern);
 
-  /** 指定 URL のタブでポップアップを開いた状態にする */
   async function openPopupFor(tabUrl, statusOverride = {}) {
     await page.addInitScript(([u, over]) => {
       const fakeTab = { id: 1, url: u, windowId: 1 };
@@ -80,7 +74,6 @@ const check = (name, ok, detail) => {
     return { shown, hint };
   }
 
-  // --- 1. 既定はフルパス、同一ドメインの別ページは別ルールになる -------------
   await setRules([]);
   let r = await saveRule('https://example.com/news/1', 30);
   check('既定のパターンがフルパスになる', r.shown === 'https://example.com/news/1', r.shown);
@@ -96,11 +89,9 @@ const check = (name, ok, detail) => {
   check('先に保存したページの設定が書き換わらない', news && news.profile.interval === 30,
     news ? String(news.profile.interval) : 'なし');
 
-  // --- 2. クエリは残し、ハッシュは落とす -------------------------------------
   r = await saveRule('https://example.com/search?q=abc#frag', 45);
   check('クエリは残しハッシュは落とす', r.shown === 'https://example.com/search?q=abc', r.shown);
 
-  // --- 3. サイト全体に広げられる ---------------------------------------------
   await setRules([]);
   r = await saveRule('https://example.com/news/1', 60, { widen: true });
   rules = await readRules();
@@ -108,7 +99,6 @@ const check = (name, ok, detail) => {
     rules.length === 1 && rules[0].pattern === 'https://example.com/*',
     JSON.stringify(patternsOf(rules)));
 
-  // --- 4. 広いルールが既にあるとき、新しい具体的なルールがその前に入る -------
   r = await saveRule('https://example.com/news/1', 15);
   rules = await readRules();
   check('先に当たるルールがあると警告が出る', /より前に入れます/.test(r.hint), r.hint);
@@ -119,7 +109,6 @@ const check = (name, ok, detail) => {
     (await page.evaluate((rs) => SR.findRule(rs, 'https://example.com/news/1').pattern, rules))
       === 'https://example.com/news/1');
 
-  // --- 5. 同じパターンなら更新、増えない -------------------------------------
   const before = (await readRules()).length;
   r = await saveRule('https://example.com/news/1', 90);
   rules = await readRules();
@@ -129,7 +118,6 @@ const check = (name, ok, detail) => {
     rules[0].profile.interval === 90, String(rules[0].profile.interval));
   check('更新時はヒントにそう出る', /書き換えます/.test(r.hint), r.hint);
 
-  // --- 6. 広いルールがあっても初期値はフルパスのまま --------------------------
   await openPopupFor('https://example.com/sports/7');
   await page.click('#saveRule');
   await sleep(250);
@@ -139,7 +127,6 @@ const check = (name, ok, detail) => {
     prefilled === 'https://example.com/sports/7', prefilled);
   check('覆っている既存ルールをヒントで知らせる', /より前に入れます/.test(hint6), hint6);
 
-  // --- 7. ヘッダーに適用中のルール名が出る ------------------------------------
   await setRules([
     { id: 'h1', pattern: 'https://example.com/news/*', enabled: true, note: 'ニュース欄',
       profile: { interval: 30, retryDelay: 5,
@@ -153,7 +140,6 @@ const check = (name, ok, detail) => {
   check('ヘッダーにパターンがツールチップで付く',
     (await page.locator('#heading').getAttribute('title')) === 'https://example.com/news/*');
 
-  // メモが空ならパターンそのものを出す
   await setRules([
     { id: 'h2', pattern: 'https://example.com/news/*', enabled: true, note: '',
       profile: { interval: 30, retryDelay: 5,
@@ -165,7 +151,6 @@ const check = (name, ok, detail) => {
   head = await page.locator('#heading').textContent();
   check('メモが空ならパターンを出す', head.trim() === 'https://example.com/news/*', head);
 
-  // ルールで動いていないときはホスト名
   await openPopupFor('https://example.com/news/5');
   head = await page.locator('#heading').textContent();
   const plain = await page.locator('#heading').evaluate((n) => n.classList.contains('plain'));

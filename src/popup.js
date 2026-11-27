@@ -1,10 +1,5 @@
 'use strict';
 
-/**
- * popup は content script に直接話しかける(service worker を経由しない)。
- * 開いている間だけ 500ms ごとに状態を取りに行く。
- */
-
 const BINDINGS = [
   ['interval', 'interval', 'number'],
   ['idleSeconds', 'skip.idleSeconds', 'number'],
@@ -26,7 +21,6 @@ const ui = {
   tab: null,
   profile: null,
   status: null,
-  /** 今のページに当たるルール(無ければ null)。ヘッダーの表示に使う */
   rule: null,
   poll: null,
   toastTimer: null,
@@ -70,10 +64,6 @@ function toast(message) {
   ui.toastTimer = setTimeout(() => { el('toast').textContent = ''; }, 2400);
 }
 
-// ---------------------------------------------------------------------------
-// 状態の表示
-// ---------------------------------------------------------------------------
-
 function hostOf(url) {
   try {
     return new URL(url).host;
@@ -82,16 +72,10 @@ function hostOf(url) {
   }
 }
 
-/**
- * ヘッダーには「今このページを動かしているルールの名前」を出す。
- * 名前はルールのメモ。メモが空ならパターンそのものを出す。
- * ルールで動いていないときは、代わりにホスト名を控えめに出す。
- */
 function renderHeading() {
   const node = el('heading');
   const status = ui.status;
 
-  // chrome:// などではホスト名を出しても意味がないので製品名に戻す
   if (!ui.tab || !SR.isSupportedUrl(ui.tab.url)) {
     node.textContent = 'Smart Reload';
     node.title = '';
@@ -160,7 +144,6 @@ function renderStatus() {
       : `<strong>${label}のため見送り中</strong>`;
     parts.push(head);
   } else {
-    // 残り時間はヘッダーに出ているので、ここでは繰り返さない
     parts.push('<strong>自動更新中</strong>');
   }
 
@@ -176,10 +159,6 @@ function renderStatus() {
   stateNode.innerHTML = parts.join('');
 }
 
-// ---------------------------------------------------------------------------
-// content script とのやりとり
-// ---------------------------------------------------------------------------
-
 async function askTab(message) {
   if (!ui.tab) return null;
   try {
@@ -189,7 +168,6 @@ async function askTab(message) {
   }
 }
 
-/** content script が入っていなければ流し込んでから聞き直す */
 async function ensureContentScript() {
   let status = await askTab({ type: 'getStatus' });
   if (status) return status;
@@ -212,10 +190,6 @@ async function refresh() {
   renderStatus();
 }
 
-// ---------------------------------------------------------------------------
-// 操作
-// ---------------------------------------------------------------------------
-
 async function onToggle() {
   if (!ui.status) return;
   if (ui.status.on) {
@@ -229,12 +203,6 @@ async function onToggle() {
   renderStatus();
 }
 
-/**
- * 設定を触ったときの反映先:
- *   OFF のとき  → 次に ON にしたときの既定値として保存する
- *   ON のとき   → そのタブのセッションに即時反映する(手動セッション扱いになる)
- * ルールそのものは書き換えない。サイトに固定したいときは「ルールとして保存」を使う。
- */
 async function onFormChange() {
   const profile = readForm();
   ui.profile = profile;
@@ -248,7 +216,6 @@ async function onFormChange() {
   }
 }
 
-/** 既定はフルパス。ハッシュは落とし、クエリは残す(別のページとして扱うため) */
 function fullPathPattern(urlString) {
   return SR.pageKey(urlString);
 }
@@ -257,13 +224,6 @@ function sitePattern(urlString) {
   return `${new URL(urlString).origin}/*`;
 }
 
-/**
- * 保存パネルを開く。初期値は常にフルパス。
- *
- * 既に当たっているルールのパターンを初期値にすると、広いルール
- * (`https://example.com/*`) が1つあるだけで「このページだけ別設定にする」が
- * できなくなるので、そうしない。既存ルールとの関係はヒントで知らせる。
- */
 async function openSavePanel() {
   if (!ui.tab || !SR.isSupportedUrl(ui.tab.url)) return;
   const panel = el('savePanel');
@@ -278,7 +238,6 @@ async function openSavePanel() {
   el('rulePattern').select();
 }
 
-/** 保存前に「何が起きるか」を出す。押してから驚かないように */
 async function updateSaveHint() {
   const pattern = el('rulePattern').value.trim();
   const hint = el('patternHint');
@@ -321,16 +280,11 @@ async function onConfirmSave() {
     rules[index].enabled = true;
     toast('ルールを更新しました');
   } else {
-    // ルールは上から順で最初に当たった1件しか使われない。広いルールが先にあると
-    // 後ろに足した具体的なルールは永久に発火しないので、その前に差し込む。
     let at = rules.length;
     if (SR.matchesPattern(pattern, ui.tab.url)) {
       const shadow = rules.findIndex((rule) => rule.enabled && SR.matchesPattern(rule.pattern, ui.tab.url));
       if (shadow >= 0) at = shadow;
     }
-    // 名前は空のままにする。フルパス既定だと同じホストのルールが増えるので、
-    // ホスト名を既定にすると全部同じ表示名になってしまう。空ならポップアップの
-    // ヘッダーにはパターンがそのまま出るので、どのルールか取り違えない。
     rules.splice(at, 0, SR.normalizeRule({ pattern, profile }));
     toast('ルールを追加しました');
   }
@@ -340,10 +294,6 @@ async function onConfirmSave() {
   renderStatus();
   el('savePanel').classList.add('hidden');
 }
-
-// ---------------------------------------------------------------------------
-// 起動
-// ---------------------------------------------------------------------------
 
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -360,7 +310,6 @@ async function init() {
   await refreshRule();
   const status = await ensureContentScript();
   ui.status = status || { supported: false };
-  // 動いているセッションがあればその設定を、無ければ既定値を出す
   ui.profile = status && status.on ? SR.normalizeProfile(status.profile) : await SR.getDefaults();
   writeForm(ui.profile);
   renderStatus();

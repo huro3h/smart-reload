@@ -1,38 +1,19 @@
 'use strict';
 
-/**
- * リロードのタイマーはここ(content script)が持つ。
- *
- * service worker 側に setInterval を置くと MV3 では 30 秒で止められるので、
- * 本家 Easy Auto Refresh はタブに keepAlive ポートを注入して延命している。
- * この拡張はそのハックを使わない。スキップ判定・スクロール復元・変化検知は
- * どれもページの中の情報が要るので、タイマーも同じ場所にある方が素直で、
- * service worker が寝ていても動く。
- *
- * 代わりにページのタイマーはバックグラウンドタブで絞られるが、リロードのたびに
- * 新しいドキュメントになって猶予がリセットされるため、5分未満の間隔なら影響を受けない。
- * 詳細は SKILL.md の「バックグラウンドタブのタイマー」を参照。
- */
 (() => {
   if (window.__smartReloadLoaded) return;
   window.__smartReloadLoaded = true;
 
   const state = {
-    /** {profile, source} | null */
     session: null,
-    /** セッションを張っているページ(ハッシュを除いた URL)。同じタブの中での移動を見るのに使う */
     url: '',
-    /** 次に発火する時刻(epoch ms) */
     deadline: 0,
     timer: null,
     busy: false,
-    /** 直近でスキップした理由。null なら通常のカウントダウン中 */
     skipReason: null,
     skipCount: 0,
     lastInteraction: 0,
-    /** 変化検知の基準ハッシュ */
     baseline: null,
-    /** 変化検知の取得に連続で失敗した回数 */
     watchErrors: 0,
     reloadCount: 0,
     lastChangeAt: 0,
@@ -41,27 +22,20 @@
     lastTitle: null,
   };
 
-  // -------------------------------------------------------------------------
-  // 操作の検知
-  // -------------------------------------------------------------------------
-
   const bumpInteraction = () => {
     state.lastInteraction = Date.now();
   };
 
-  // scroll は自前の復元でも発火してしまうので入れない。wheel / touch で拾う。
   for (const type of ['keydown', 'pointerdown', 'mousedown', 'wheel', 'touchstart', 'input']) {
     document.addEventListener(type, bumpInteraction, { capture: true, passive: true });
   }
 
-  /** トップと、覗ける同一オリジン iframe の document を列挙する */
   function eachDocument() {
     const docs = [document];
     for (const frame of document.querySelectorAll('iframe')) {
       try {
         if (frame.contentDocument) docs.push(frame.contentDocument);
       } catch (err) {
-        // クロスオリジンの iframe は覗けない。無視する。
       }
     }
     return docs;
@@ -89,11 +63,6 @@
     return false;
   }
 
-  /**
-   * 再生中の動画・音声があるか。
-   * ミュートされているものは対象外 — 記事の頭で自動再生される装飾用の動画まで
-   * 拾うと、ほぼ全てのニュースサイトでリロードが止まらなくなるため。
-   */
   function isPlayingMedia() {
     for (const doc of eachDocument()) {
       for (const media of doc.querySelectorAll('video, audio')) {
@@ -116,21 +85,12 @@
     return null;
   }
 
-  // -------------------------------------------------------------------------
-  // スクロール位置とフォームの保存・復元
-  // -------------------------------------------------------------------------
-
-  /** 値を持ち出したくない入力欄。パスワードは絶対に保存しない。 */
   const UNSAVED_TYPES = new Set(['password', 'hidden', 'file', 'submit', 'reset', 'button', 'image']);
 
   function formFields() {
     return Array.from(document.querySelectorAll('input, textarea, select'));
   }
 
-  /**
-   * リロードを跨いで同じ入力欄を指すためのキー。
-   * id → name(+フォームの位置) → 出現順 の優先度で、安定するものから使う。
-   */
   function fieldKey(el, index) {
     if (el.id) return `id:${el.id}`;
     if (el.name) {
@@ -166,14 +126,9 @@
     try {
       sessionStorage.setItem(SR.RESTORE_KEY, JSON.stringify(data));
     } catch (err) {
-      // sessionStorage が使えない(容量超過など)場合は復元を諦める
     }
   }
 
-  /**
-   * React などの制御コンポーネントは value を instance 側で上書きしているので、
-   * prototype の setter を直接呼ばないと変更に気づかせられない。
-   */
   function setFieldValue(el, value) {
     const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
       : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype
@@ -195,14 +150,6 @@
     });
   }
 
-  /**
-   * 遅延読み込みでページが伸びると1回では戻りきらないので、少し間を置いて数回試す。
-   *
-   * ただし再試行の間にユーザーが操作したり、ページ自身がどこかへスクロールしたら
-   * そこで降りる。自分が最後に置いた位置から動いていれば他の誰かが動かしたという
-   * ことなので、それを上書きしない — さもないとリロード直後の1.5秒間、
-   * スクロールしても引き戻される。
-   */
   function restoreScroll(pos) {
     const startedAt = Date.now();
     let applied = null;
@@ -232,15 +179,6 @@
     if (data.scroll) restoreScroll(data.scroll);
   }
 
-  // -------------------------------------------------------------------------
-  // 変化検知
-  // -------------------------------------------------------------------------
-
-  /**
-   * 表示中の DOM ではなく、取得し直した HTML 同士を比べる。
-   * 表示中の DOM はページの JS に書き換えられていて、取ってきた HTML とは
-   * 別物になっていることが多いため。
-   */
   async function fetchSignature() {
     try {
       const res = await fetch(location.href, {
@@ -265,7 +203,6 @@
     if (state.session) state.baseline = sig;
   }
 
-  /** 'changed' | 'same' | 'error' */
   async function checkChanged() {
     const sig = await fetchSignature();
     if (sig === null) {
@@ -282,10 +219,6 @@
     return 'changed';
   }
 
-  // -------------------------------------------------------------------------
-  // セッション
-  // -------------------------------------------------------------------------
-
   function persistSession() {
     if (!state.session) return;
     try {
@@ -295,7 +228,6 @@
         url: location.href,
       }));
     } catch (err) {
-      // 保存できなくても今のタブでは動き続ける。リロードを跨げないだけ。
     }
   }
 
@@ -303,7 +235,6 @@
     try {
       sessionStorage.removeItem(SR.SESSION_KEY);
     } catch (err) {
-      // 握りつぶす
     }
   }
 
@@ -350,33 +281,10 @@
     pushState(true);
   }
 
-  // -------------------------------------------------------------------------
-  // 同じタブの中での移動
-  // -------------------------------------------------------------------------
-
-  /**
-   * YouTube のような SPA は、配信の待機ページから配信中のページへ
-   * **文書を作り直さずに URL だけ差し替える**。content script は生き残るので、
-   * 素朴に書くと移った先で 1 回だけリロードが走る — そこで初めて
-   * 「保存したセッションの URL と違う」と気づいて止まる、という壊れ方をする。
-   *
-   * 見張る場所は tick の中。リロードが起きうるのも tick なので、毎秒の突き合わせで
-   * 必ず先回りできる。ページ自身の pushState は popstate では拾えず、
-   * Navigation API が ISOLATED world から見える保証もないので、素朴に比べている。
-   *
-   * 比べるのは SR.pageKey (ハッシュを落とした URL)。ページ内リンクを踏んだだけで
-   * 止まっては困るため。
-   */
   function navigated() {
     return SR.pageKey(location.href) !== state.url;
   }
 
-  /**
-   * 移った先での振る舞いはセッションの出どころで変える。
-   *
-   * - `manual` … そのページに対する指示だったので降ろす
-   * - `rule`   … 新しい URL でルールを引き直す。当たらなければそのまま止まる
-   */
   async function handleNavigation() {
     const source = state.session ? state.session.source : null;
     stopSession();
@@ -417,12 +325,10 @@
             send({ type: 'notify', url: location.href, title: document.title });
           }
         } else if (result === 'same' && profile.watch.reloadOnlyOnChange) {
-          // 変化していないので今回は読み込み直さない。次は通常の間隔まで待つ。
           defer('unchanged', profile.interval);
           return;
         }
       }
-      // 変化検知の fetch を待っている間に移っているかもしれない
       if (navigated()) {
         void handleNavigation();
         return;
@@ -439,7 +345,6 @@
       stopTimer();
       return;
     }
-    // 発火より先に見る。ここで捕まえれば、移った先でリロードが走ることはない。
     if (navigated()) {
       void handleNavigation();
       return;
@@ -451,10 +356,6 @@
     pushState(false);
   }
 
-  // -------------------------------------------------------------------------
-  // service worker への通知(アイコン・バッジ・タイトル)
-  // -------------------------------------------------------------------------
-
   function send(message) {
     try {
       if (!chrome.runtime || !chrome.runtime.id) {
@@ -464,7 +365,6 @@
       const result = chrome.runtime.sendMessage(message);
       if (result && typeof result.catch === 'function') result.catch(() => {});
     } catch (err) {
-      // 拡張が再読み込みされると古い content script は孤児になる
       teardown();
     }
   }
@@ -479,10 +379,6 @@
     return Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
   }
 
-  /**
-   * タイトルにはあえて秒数を入れない。毎秒送ると service worker を起こし続けることになる。
-   * 残り COUNTDOWN_FROM 秒を切ってからバッジの数字が変わるときだけ送る。
-   */
   function buildTitle() {
     if (!state.session) return 'Smart Reload — OFF';
     const profile = state.session.profile;
@@ -492,26 +388,12 @@
     return `Smart Reload — ON (${SR.formatDuration(profile.interval)}ごと)`;
   }
 
-  /**
-   * ON のあいだはバッジを出しっぱなしにする。カウントダウンに入るまでは
-   * 文字を見せない空白で、色だけで動作中を示す。
-   * 見送り中も同じ文字のまま — 区別は色でつけ、理由はツールチップに出す。
-   */
   function badgeText(remain) {
     if (!state.session) return '';
     if (!state.skipReason && remain <= SR.COUNTDOWN_FROM) return String(remain);
     return SR.BADGE_ON;
   }
 
-  /**
-   * 動作中は濃い色と淡い色を1秒ごとに入れ替えて明滅させる。
-   *
-   * 止めるのは次の3つのとき。
-   *   - 見送り中     … グレーで固定し、待っていることを色で示す
-   *   - カウントダウン中 … 数字が出ているので、明滅させると読みにくい
-   *   - 裏に回っているとき … 裏タブのバッジは描画されないので動かしても誰も見ない。
-   *                        毎秒メッセージを送ると service worker が寝られなくなる
-   */
   function badgeColor(remain) {
     if (!state.session) return null;
     if (state.skipReason) return SR.BADGE_SKIP_COLOR;
@@ -534,10 +416,6 @@
     state.lastTitle = title;
     send({ type: 'state', on: !!state.session, badge, color, title });
   }
-
-  // -------------------------------------------------------------------------
-  // popup / options とのやりとり
-  // -------------------------------------------------------------------------
 
   function statusPayload() {
     return {
@@ -584,12 +462,10 @@
     }
   });
 
-  // 別のタブに移ったら明滅を止め、戻ってきたら再開する
   document.addEventListener('visibilitychange', () => {
     if (state.session) pushState(false);
   });
 
-  // ルールを編集したら、開きっぱなしのタブにもすぐ反映する
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local' || !changes[SR.KEY_RULES]) return;
     if (state.session && state.session.source === 'manual') return;
@@ -605,21 +481,14 @@
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 起動
-  // -------------------------------------------------------------------------
-
   async function init() {
     applyRestore();
 
-    // 手動セッションだけ sessionStorage から引き継ぐ。ルール由来のものは
-    // 保存値ではなく今のルールを正とするので、毎回引き直す。
     const saved = readPersistedSession();
     if (saved && saved.url === location.href && saved.source === 'manual') {
       startSession(saved.profile, 'manual');
       return;
     }
-    // 同じオリジンの別ページに移動した場合も引き継がない
     clearPersistedSession();
     await applyRules();
     if (!state.session) pushState(true);

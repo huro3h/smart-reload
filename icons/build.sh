@@ -1,6 +1,4 @@
 #!/bin/sh
-# icon.svg から ON/OFF 各4サイズの PNG を書き出す。PNG は手で作らずこれで再生成する。
-# OFF 状態はグレー版。色違いのSVGはここで一時生成するので、ソースは icon.svg 1枚だけ。
 set -eu
 cd "$(dirname "$0")"
 off=$(mktemp -t smart-reload-icon-off.XXXXXX)
